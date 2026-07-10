@@ -1,0 +1,69 @@
+name: cache
+
+# Build this flake's package and devshell, then push ONLY their non-nixpkgs
+# paths to the 0x130c cachix cache. CI builds from the committed flake.lock, so
+# the derivations are bit-identical to what `nix develop` / `nix build` compute
+# locally — after a green run the zig toolchain (zig-flake, which
+# cache.nixos.org never serves) and the kdl binary become a cache pull instead
+# of a local compile.
+#
+# One-time setup: add the repo secret CACHIX_AUTH_TOKEN (a write token for the
+# 0x130c cache, from https://app.cachix.org/cache/0x130c/settings/auth-tokens).
+
+on:
+  push:
+    branches: [main]
+    # Only rebuild when something that can change these derivations moves.
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - "build.zig"
+      - "build.zig.zon"
+      - "src/**"
+      - ".github/workflows/cache.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cache:
+    name: cache
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            accept-flake-config = true
+
+      - name: Use 0x130c cache (substituter + push target)
+        run: nix run nixpkgs#cachix -- use 0x130c
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Build package and devshell
+        run: |
+          nix build --no-link --print-build-logs --print-out-paths \
+            .#kdl \
+            > out-paths.txt
+          # A gcroot profile is the only way to name a devshell's build inputs
+          # as store paths — `nix develop` alone leaves nothing to push.
+          nix develop --profile dev-profile --command true
+          echo "built:"; cat out-paths.txt
+
+      - name: Push non-nixpkgs paths to 0x130c
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          # Runtime closure of the built outputs, minus anything cache.nixos.org
+          # already serves — so only our own package (and any non-nixpkgs deps,
+          # notably the zig-flake toolchain) land in the 0x130c cache.
+          nix path-info -r $(cat out-paths.txt) ./dev-profile \
+            | while read -r p; do
+                nix path-info --store https://cache.nixos.org "$p" >/dev/null 2>&1 \
+                  || printf '%s\n' "$p"
+              done \
+            | nix run nixpkgs#cachix -- push 0x130c
