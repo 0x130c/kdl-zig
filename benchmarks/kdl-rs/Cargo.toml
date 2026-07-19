@@ -1,0 +1,11 @@
+[package]
+name = "kdl-rs-bench"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+kdl = { version = "6", features = ["v1-fallback"] }
+
+[profile.release]
+lto = true
+codegen-units = 1

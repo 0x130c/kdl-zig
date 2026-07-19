@@ -66,6 +66,9 @@
               zig.zls
               lldb
               bubblewrap
+              cargo
+              rustc
+              gcc
             ];
             shellHook = ''
               unset ZIG_GLOBAL_CACHE_DIR
