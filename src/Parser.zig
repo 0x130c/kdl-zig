@@ -309,6 +309,13 @@ fn parseVersion(p: *Parser) !Document.Version {
 
 const NodesCtx = enum { top, block };
 
+/// List đã parse xong thì không append nữa, trả lại phần capacity mà ArrayList
+/// cấp dư lúc grow. Trên config thật khoản dư này chiếm 20-30% DOM.
+/// Dùng bản Precise để OOM nổi lên thành lỗi thay vì bị nuốt.
+fn trimCapacity(p: *Parser, comptime T: type, list: *std.ArrayList(T)) Allocator.Error!void {
+    if (list.capacity > list.items.len) try list.shrinkAndFreePrecise(p.gpa, list.items.len);
+}
+
 /// `nodes := (line-space* node)* line-space*`. Dừng ở EOF (cho top node) hoặc `}`
 /// (block, không consume nó). Trivia sau node cuối được đưa vào `close`.
 fn parseNodes(
@@ -329,6 +336,7 @@ fn parseNodes(
                     doc_comments.leading = p.pendRaw(pend)
                 else
                     doc_comments.trailing = p.pendRaw(pend);
+                try p.trimCapacity(Node, list);
                 return;
             },
             .r_brace => {
@@ -338,6 +346,7 @@ fn parseNodes(
                     doc_comments.leading = p.pendRaw(pend)
                 else
                     doc_comments.trailing = p.pendRaw(pend);
+                try p.trimCapacity(Node, list);
                 return;
             },
             .slashdash => {
@@ -487,6 +496,7 @@ fn parseNode(p: *Parser, leading: Trivia) ParseError!Node {
         else => return p.failExpected("expected ';', newline, or end of block after node"),
     }
     n.comments.extra = try p.createExtra(Node.Comment.Extra, extra);
+    try p.trimCapacity(Entry, &n.entries);
     return n;
 }
 
