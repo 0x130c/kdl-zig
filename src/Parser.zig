@@ -173,11 +173,19 @@ fn pendRaw(p: *const Parser, pend: Pending) Trivia {
     return p.pendRawEnd(pend, p.tokenStart(p.tok_i));
 }
 
+/// Field rỗng: trivia là slice len 0, type_annotation là optional null.
+fn extraFieldSet(v: anytype) bool {
+    return switch (@typeInfo(@TypeOf(v))) {
+        .optional => v != null,
+        else => v.len != 0,
+    };
+}
+
 /// Cấp phát Extra nếu có ít nhất một field khác rỗng; toàn rỗng trả null
 /// node/entry chỉ có trivia hot (đa số trong file thật) không tốn allocation.
 fn createExtra(p: *Parser, comptime T: type, extra: T) Allocator.Error!?*T {
     inline for (@typeInfo(T).@"struct".fields) |f| {
-        if (@field(extra, f.name).len != 0) {
+        if (extraFieldSet(@field(extra, f.name))) {
             const x = try p.gpa.create(T);
             x.* = extra;
             return x;
@@ -386,11 +394,11 @@ fn parseNodes(
 fn parseNode(p: *Parser, leading: Trivia) ParseError!Node {
     var n: Node = .{ .comments = .{ .leading = leading }, .name = .{ .value = "" } };
     // Field trivia hiếm gom trên stack; chỉ cấp phát khi có field khác rỗng.
-    var extra: Node.Comment.Extra = .{};
+    var extra: Node.Extra = .{};
     errdefer n.deinit(p.gpa);
 
     if (p.tokenTag(p.tok_i) == .l_paren) {
-        n.type_annotation = try p.parseTypeAnnotation(
+        extra.type_annotation = try p.parseTypeAnnotation(
             &extra.before_ty_name,
             &extra.after_ty_name,
         );
@@ -505,7 +513,7 @@ fn parseNode(p: *Parser, leading: Trivia) ParseError!Node {
         },
         else => return p.failExpected("expected ';', newline, or end of block after node"),
     }
-    n.comments.extra = try p.createExtra(Node.Comment.Extra, extra);
+    n.extra = try p.createExtra(Node.Extra, extra);
     try p.trimCapacity(Entry, &n.entries);
     return n;
 }
@@ -527,13 +535,13 @@ fn parseChildren(p: *Parser) ParseError!Block {
 /// `node-prop-or-arg := prop | value`. Nhận ownership của `leading`.
 fn parseEntry(p: *Parser, leading: Trivia) ParseError!Entry {
     var e: Entry = .{ .comments = .{ .leading = leading }, .value = .null };
-    var extra: Entry.Comment.Extra = .{};
+    var extra: Entry.Extra = .{};
     errdefer e.deinit(p.gpa);
 
     switch (p.tokenTag(p.tok_i)) {
         // Bắt đầu bằng type annotation thì chắc chắn là typed argument.
         .l_paren => {
-            e.type_annotation = try p.parseTypeAnnotation(
+            extra.type_annotation = try p.parseTypeAnnotation(
                 &extra.before_ty_name,
                 &extra.after_ty_name,
             );
@@ -569,7 +577,7 @@ fn parseEntry(p: *Parser, leading: Trivia) ParseError!Entry {
                 }
                 extra.after_eq = p.pendRaw(pend2);
                 if (p.tokenTag(p.tok_i) == .l_paren) {
-                    e.type_annotation = try p.parseTypeAnnotation(
+                    extra.type_annotation = try p.parseTypeAnnotation(
                         &extra.before_ty_name,
                         &extra.after_ty_name,
                     );
@@ -601,7 +609,7 @@ fn parseEntry(p: *Parser, leading: Trivia) ParseError!Entry {
             e.value = try p.parseValueToken();
         },
     }
-    e.comments.extra = try p.createExtra(Entry.Comment.Extra, extra);
+    e.extra = try p.createExtra(Entry.Extra, extra);
     return e;
 }
 

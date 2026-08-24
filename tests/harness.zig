@@ -196,12 +196,12 @@ fn eqNodes(a: []const kdl.Node, b: []const kdl.Node) bool {
 }
 
 fn eqNode(a: *const kdl.Node, b: *const kdl.Node) bool {
-    if (!eqOptString(a.type_annotation, b.type_annotation)) return false;
+    if (!eqOptString(a.extras().type_annotation, b.extras().type_annotation)) return false;
     if (!eqString(a.name, b.name)) return false;
     if (a.entries.items.len != b.entries.items.len) return false;
     for (a.entries.items, b.entries.items) |*x, *y| {
         if (!eqOptString(x.key, y.key)) return false;
-        if (!eqOptString(x.type_annotation, y.type_annotation)) return false;
+        if (!eqOptString(x.extras().type_annotation, y.extras().type_annotation)) return false;
         if (!eqValue(x.value, y.value)) return false;
     }
     if ((a.children == null) != (b.children == null)) return false;

@@ -268,8 +268,8 @@ fn preserveNode(e: *Emitter, n: *const Node, depth: usize) Writer.Error!void {
 
 fn preserveNodeMode(e: *Emitter, n: *const Node, depth: usize, full: bool) Writer.Error!void {
     const comments = &n.comments;
-    const extra = comments.extras();
-    if (n.type_annotation) |t| {
+    const extra = n.extras();
+    if (extra.type_annotation) |t| {
         try e.w.writeByte('(');
         switch (e.version) {
             .v1 => {},
@@ -327,7 +327,7 @@ fn preserveNodeMode(e: *Emitter, n: *const Node, depth: usize, full: bool) Write
 }
 
 fn preserveEntry(e: *Emitter, en: *const Entry, depth: usize) Writer.Error!void {
-    const extra = en.comments.extras();
+    const extra = en.extras();
     if (en.key) |k| {
         try e.styledString(k, depth, .identifier);
         switch (e.version) {
@@ -340,7 +340,7 @@ fn preserveEntry(e: *Emitter, en: *const Entry, depth: usize) Writer.Error!void 
             .v2 => try e.optionalNodeSpace(extra.after_eq, depth),
         }
     }
-    if (en.type_annotation) |t| {
+    if (extra.type_annotation) |t| {
         try e.w.writeByte('(');
         switch (e.version) {
             .v1 => {},
@@ -487,7 +487,7 @@ fn canonicalNode(e: *Emitter, n: *const Node, depth: usize) Writer.Error!void {
 }
 
 fn canonicalNodeMode(e: *Emitter, n: *const Node, depth: usize, full: bool) Writer.Error!void {
-    if (n.type_annotation) |t| {
+    if (n.extras().type_annotation) |t| {
         try e.w.writeByte('(');
         try e.identifierOrQuoted(t.value);
         try e.w.writeByte(')');
@@ -545,7 +545,7 @@ fn canonicalEntry(e: *Emitter, en: *const Entry) Writer.Error!void {
         try e.identifierOrQuoted(k.value);
         try e.w.writeByte('=');
     }
-    if (en.type_annotation) |t| {
+    if (en.extras().type_annotation) |t| {
         try e.w.writeByte('(');
         try e.identifierOrQuoted(t.value);
         try e.w.writeByte(')');
@@ -922,7 +922,7 @@ test "v2-only trivia is dropped when preserving a migration to v1" {
     defer testing.allocator.free(out);
     var reparsed = try Parser.parseFromSlice(testing.allocator, out, .{ .version = .v1 });
     defer reparsed.deinit();
-    try testing.expectEqualStrings("node-type", reparsed.nodes.items[0].type_annotation.?.value);
+    try testing.expectEqualStrings("node-type", reparsed.nodes.items[0].extras().type_annotation.?.value);
     try testing.expectEqualStrings("value", reparsed.nodes.items[0].prop("key").?.string.value);
 }
 

@@ -171,39 +171,42 @@ fn dupeValue(doc: *Document, v: Value) Allocator.Error!Value {
 // ─────────────────────────── Data tree ──────────────────────────
 
 pub const Node = struct {
-    type_annotation: ?String = null,
     name: String,
     entries: std.ArrayList(Entry) = .empty,
     children: ?Block = null,
     comments: Node.Comment = .{},
+    /// Type annotation và trivia quanh nó, xem `Node.Extra`.
+    extra: ?*Extra = null,
 
-    /// Field hot inline (gần như node nào cũng có); field hiếm nằm sau
-    /// `extra` để node thường không phải trả 80B cho vị trí không dùng.
+    /// Field hot inline (gần như node nào cũng có).
     pub const Comment = struct {
         leading: Trivia = "",
         before_children: Trivia = "",
         terminator: Trivia = "",
         trailing: Trivia = "",
-        extra: ?*Extra = null,
-
-        pub const Extra = struct {
-            before_ty_name: Trivia = "",
-            after_ty_name: Trivia = "",
-            after_ty: Trivia = "",
-            before_terminator: Trivia = "",
-        };
-
-        const empty_extra: Extra = .{};
-
-        /// Field trivia hiếm. Chưa cấp phát trả về Extra rỗng static
-        /// mục đích là không cần check null khi đọc
-        pub fn extras(c: *const Node.Comment) *const Extra {
-            return c.extra orelse &empty_extra;
-        }
     };
 
+    /// Field hiếm nằm ngoài dòng để node thường không phải trả chỗ cho vị trí
+    /// không dùng. `type_annotation` ở đây vì không file config nào trong
+    /// tests/benchmark dùng tới, mà inline thì mọi node đều mất 40B.
+    pub const Extra = struct {
+        type_annotation: ?String = null,
+        before_ty_name: Trivia = "",
+        after_ty_name: Trivia = "",
+        after_ty: Trivia = "",
+        before_terminator: Trivia = "",
+    };
+
+    const empty_extra: Extra = .{};
+
+    /// Chưa cấp phát trả về Extra rỗng static, mục đích là không cần check
+    /// null khi đọc.
+    pub fn extras(n: *const Node) *const Extra {
+        return n.extra orelse &empty_extra;
+    }
+
     pub fn deinit(n: *Node, gpa: Allocator) void {
-        if (n.comments.extra) |x| gpa.destroy(x);
+        if (n.extra) |x| gpa.destroy(x);
         for (n.entries.items) |*e| e.deinit(gpa);
         n.entries.deinit(gpa);
         if (n.children) |*b| b.deinit(gpa);
@@ -260,36 +263,36 @@ pub const ArgIterator = struct {
 pub const Entry = struct {
     /// null = argument, khác null = property.
     key: ?String = null,
-    type_annotation: ?String = null,
     value: Value,
     comments: Entry.Comment = .{},
+    /// Type annotation và trivia hiếm, xem `Entry.Extra`.
+    extra: ?*Extra = null,
 
-    /// Như Node.Comment: chỉ `leading` (khoảng trắng ngăn cách entry) là hot;
-    /// mọi field khác hiếm nên nằm sau `extra`.
+    /// Chỉ `leading` (khoảng trắng ngăn cách entry) là hot.
     pub const Comment = struct {
         leading: Trivia = "",
-        extra: ?*Extra = null,
-
-        pub const Extra = struct {
-            trailing: Trivia = "",
-            after_ty: Trivia = "",
-            before_ty_name: Trivia = "",
-            after_ty_name: Trivia = "",
-            after_key: Trivia = "",
-            after_eq: Trivia = "",
-        };
-
-        const empty_extra: Extra = .{};
-
-        /// Field trivia hiếm. Chưa cấp phát trả về Extra rỗng static
-        /// mục đích là không cần check null khi đọc
-        pub fn extras(c: *const Entry.Comment) *const Extra {
-            return c.extra orelse &empty_extra;
-        }
     };
 
+    /// Như Node.Extra: field hiếm nằm ngoài dòng.
+    pub const Extra = struct {
+        type_annotation: ?String = null,
+        trailing: Trivia = "",
+        after_ty: Trivia = "",
+        before_ty_name: Trivia = "",
+        after_ty_name: Trivia = "",
+        after_key: Trivia = "",
+        after_eq: Trivia = "",
+    };
+
+    const empty_extra: Extra = .{};
+
+    /// Chưa cấp phát trả về Extra rỗng static.
+    pub fn extras(e: *const Entry) *const Extra {
+        return e.extra orelse &empty_extra;
+    }
+
     pub fn deinit(e: *Entry, gpa: Allocator) void {
-        if (e.comments.extra) |x| gpa.destroy(x);
+        if (e.extra) |x| gpa.destroy(x);
         e.* = undefined;
     }
 };
@@ -558,7 +561,7 @@ test "setComment thay leading trivia" {
     // Set lại bằng slice borrowed từ chính doc (arena) vẫn phải an toàn.
     try doc.setComment(n, n.comments.leading);
     try testing.expectEqualStrings("// mới\n", n.comments.leading);
-    try testing.expect(n.comments.extra == null); // hot field không cấp phát Extra
+    try testing.expect(n.extra == null); // hot field không cấp phát Extra
     try testing.expectEqualStrings("", n.comments.trailing);
 }
 

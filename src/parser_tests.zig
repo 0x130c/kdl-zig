@@ -42,26 +42,26 @@ test "comment: parser bảo toàn vị trí ngữ pháp trong document, node và
     try testing.expectEqualStrings("// document trailing", doc.comments.trailing);
 
     const root = &doc.nodes.items[0];
-    try testing.expectEqualStrings(" /* before node type */ ", root.comments.extras().before_ty_name);
-    try testing.expectEqualStrings(" /* after node type */ ", root.comments.extras().after_ty_name);
-    try testing.expectEqualStrings(" /* after node type */ ", root.comments.extras().after_ty);
+    try testing.expectEqualStrings(" /* before node type */ ", root.extras().before_ty_name);
+    try testing.expectEqualStrings(" /* after node type */ ", root.extras().after_ty_name);
+    try testing.expectEqualStrings(" /* after node type */ ", root.extras().after_ty);
     try testing.expectEqualStrings(" /* before children */ ", root.comments.before_children);
-    try testing.expectEqualStrings(" /* before root terminator */ ", root.comments.extras().before_terminator);
+    try testing.expectEqualStrings(" /* before root terminator */ ", root.extras().before_terminator);
     try testing.expectEqualStrings(";", root.comments.terminator);
 
     const entry = &root.entries.items[0];
     try testing.expectEqualStrings(" /* entry leading */ ", entry.comments.leading);
-    try testing.expectEqualStrings(" /* after key */ ", entry.comments.extras().after_key);
-    try testing.expectEqualStrings(" /* after equals */ ", entry.comments.extras().after_eq);
-    try testing.expectEqualStrings(" /* before entry type */ ", entry.comments.extras().before_ty_name);
-    try testing.expectEqualStrings(" /* after entry type */ ", entry.comments.extras().after_ty_name);
-    try testing.expectEqualStrings(" /* after entry type */ ", entry.comments.extras().after_ty);
+    try testing.expectEqualStrings(" /* after key */ ", entry.extras().after_key);
+    try testing.expectEqualStrings(" /* after equals */ ", entry.extras().after_eq);
+    try testing.expectEqualStrings(" /* before entry type */ ", entry.extras().before_ty_name);
+    try testing.expectEqualStrings(" /* after entry type */ ", entry.extras().after_ty_name);
+    try testing.expectEqualStrings(" /* after entry type */ ", entry.extras().after_ty);
     const children = &root.children.?;
     try testing.expectEqualStrings("\n        // children leading\n        ", children.comments.leading);
     try testing.expectEqualStrings("        // children trailing\n    ", children.comments.trailing);
-    try testing.expectEqualStrings(" /* before newline terminator */", children.nodes.items[0].comments.extras().before_terminator);
+    try testing.expectEqualStrings(" /* before newline terminator */", children.nodes.items[0].extras().before_terminator);
     try testing.expectEqualStrings("\n", children.nodes.items[0].comments.terminator);
-    try testing.expectEqualStrings(" /* before semicolon terminator */ ", children.nodes.items[1].comments.extras().before_terminator);
+    try testing.expectEqualStrings(" /* before semicolon terminator */ ", children.nodes.items[1].extras().before_terminator);
     try testing.expectEqualStrings(";", children.nodes.items[1].comments.terminator);
 }
 
@@ -130,12 +130,12 @@ test "type annotation: trên node, argument và property" {
     var doc = try parseTest("(published)date \"1970-01-01\"\nnode ( u8 )123 key=(regex)\".*\"");
     defer doc.deinit();
     const date = doc.nodes.items[0];
-    try testing.expectEqualStrings("published", date.type_annotation.?.value);
+    try testing.expectEqualStrings("published", date.extras().type_annotation.?.value);
     try testing.expectEqualStrings("date", date.name.value);
     const n = doc.nodes.items[1];
-    try testing.expectEqualStrings("u8", n.entries.items[0].type_annotation.?.value);
+    try testing.expectEqualStrings("u8", n.entries.items[0].extras().type_annotation.?.value);
     try testing.expectEqual(@as(i128, 123), n.arg(0).?.integer.value);
-    try testing.expectEqualStrings("regex", n.entries.items[1].type_annotation.?.value);
+    try testing.expectEqualStrings("regex", n.entries.items[1].extras().type_annotation.?.value);
     try testing.expectEqualStrings(".*", n.prop("key").?.asString().?);
 }
 
@@ -191,7 +191,7 @@ test "Metadata: comment leading, dòng trống và comment trailing" {
     try testing.expect(std.mem.indexOf(u8, second.comments.leading, "// comment for second node") != null);
     try testing.expect(second.comments.leading[0] == '\n');
     try testing.expect(std.mem.indexOf(u8, second.comments.terminator, "// same line") != null);
-    try testing.expectEqualStrings(" /* inline */ ", doc.nodes.items[2].comments.extras().before_terminator);
+    try testing.expectEqualStrings(" /* inline */ ", doc.nodes.items[2].extras().before_terminator);
 }
 
 test "Metadata: giữ dòng trống giữa các node nhưng bỏ newline theo spec" {
@@ -572,7 +572,7 @@ test "ví dụ tổng hợp từ spec.md" {
     const foo2 = doc.node("foo2").?;
     try testing.expectEqualStrings("val", foo2.prop("key").?.asString().?);
     try testing.expectEqual(@as(i128, 3), foo2.arg(1).?.integer.value);
-    try testing.expectEqualStrings("role", foo2.child("baz").?.type_annotation.?.value);
+    try testing.expectEqualStrings("role", foo2.child("baz").?.extras().type_annotation.?.value);
 
     try testing.expectEqual(@as(i128, 4), doc.node("my-node").?.arg(3).?.integer.value);
     try testing.expectEqual(@as(u8, 2), try doc.node("node1").?.prop("a").?.asInt(u8));

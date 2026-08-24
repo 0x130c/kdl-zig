@@ -4,8 +4,8 @@ const std = @import("std");
 const Document = @import("src/Document.zig");
 const Parser = @import("src/Parser.zig");
 
-const NodeExtra = Document.Node.Comment.Extra;
-const EntryExtra = Document.Entry.Comment.Extra;
+const NodeExtra = Document.Node.Extra;
+const EntryExtra = Document.Entry.Extra;
 
 fn FieldCounts(comptime Extra: type) type {
     const fields = @typeInfo(Extra).@"struct".fields;
@@ -14,7 +14,12 @@ fn FieldCounts(comptime Extra: type) type {
 
         fn accumulate(self: *@This(), extra: *const Extra) void {
             inline for (@typeInfo(Extra).@"struct".fields, 0..) |f, i| {
-                if (@field(extra, f.name).len != 0) self.counts[i] += 1;
+                const v = @field(extra, f.name);
+                const set = switch (@typeInfo(@TypeOf(v))) {
+                    .optional => v != null,
+                    else => v.len != 0,
+                };
+                if (set) self.counts[i] += 1;
             }
         }
 
@@ -36,13 +41,13 @@ var entry_field_counts: FieldCounts(EntryExtra) = .{};
 fn walk(nodes: []const Document.Node) void {
     for (nodes) |*n| {
         node_total += 1;
-        if (n.comments.extra) |extra| {
+        if (n.extra) |extra| {
             node_extra += 1;
             node_field_counts.accumulate(extra);
         }
         for (n.entries.items) |*e| {
             entry_total += 1;
-            if (e.comments.extra) |extra| {
+            if (e.extra) |extra| {
                 entry_extra += 1;
                 entry_field_counts.accumulate(extra);
             }
