@@ -5,7 +5,7 @@ const Document = @This();
 
 gpa: Allocator,
 source: ?[:0]u8 = null,
-trivia_arena: std.heap.ArenaAllocator.State = .{},
+arena: std.heap.ArenaAllocator.State = .{},
 /// Đổi field này tức là migrate; emitter sẽ render theo version đích.
 version: Version = .v2,
 nodes: std.ArrayList(Node) = .empty,
@@ -15,7 +15,7 @@ comments: Comment = .{},
 pub const Version = enum { v1, v2 };
 
 /// Text gốc của comment/whitespace/escline/slashdash. Borrowed từ Document
-/// (trỏ vào `source` hoặc `trivia_arena`), đọc trực tiếp, không free.
+/// (trỏ vào `source` hoặc `arena`), đọc trực tiếp, không free.
 pub const Trivia = []const u8;
 
 pub const Comment = struct {
@@ -31,16 +31,23 @@ pub fn deinit(doc: *Document) void {
     for (doc.nodes.items) |*n| n.deinit(doc.gpa);
     doc.nodes.deinit(doc.gpa);
     if (doc.source) |source| doc.gpa.free(source);
-    doc.trivia_arena.promote(doc.gpa).deinit();
+    doc.arena.promote(doc.gpa).deinit();
     doc.* = undefined;
 }
 
 /// Dupe `text` vào arena để nó sống bằng đời Document. Arena không realloc
 /// block cũ nên dupe từ slice trỏ vào chính arena (hoặc source) vẫn an toàn.
-fn ownTrivia(doc: *Document, text: []const u8) Allocator.Error!Trivia {
-    var arena = doc.trivia_arena.promote(doc.gpa);
-    defer doc.trivia_arena = arena.state;
+fn own(doc: *Document, text: []const u8) Allocator.Error![]const u8 {
+    var arena = doc.arena.promote(doc.gpa);
+    defer doc.arena = arena.state;
     return arena.allocator().dupe(u8, text);
+}
+
+/// Handle arena cho Parser: nó dựng cây trong một lượt nên promote một lần
+/// rồi ghi state lại, thay vì promote cho từng chuỗi như `own`.
+pub fn arenaAllocator(doc: *Document, holder: *std.heap.ArenaAllocator) Allocator {
+    holder.* = doc.arena.promote(doc.gpa);
+    return holder.allocator();
 }
 
 // ─────────────────────────────── Reading ───────────────────────────────
@@ -67,8 +74,7 @@ pub fn appendNode(doc: *Document, parent: ?*Node, name: []const u8) Allocator.Er
         if (p.children == null) p.children = .{};
         break :blk &p.children.?.nodes;
     } else &doc.nodes;
-    const owned = try doc.gpa.dupe(u8, name);
-    errdefer doc.gpa.free(owned);
+    const owned = try doc.own(name);
     try list.append(doc.gpa, .{ .name = .{ .value = owned } });
     return &list.items[list.items.len - 1];
 }
@@ -81,7 +87,6 @@ pub fn removeNode(doc: *Document, parent: ?*Node, index: usize) void {
 
 pub fn appendArg(doc: *Document, n: *Node, v: Value) Allocator.Error!void {
     const owned = try doc.dupeValue(v);
-    errdefer owned.deinit(doc.gpa);
     try n.entries.append(doc.gpa, .{ .value = owned });
 }
 
@@ -94,16 +99,13 @@ pub fn setProp(doc: *Document, n: *Node, key: []const u8, v: Value) Allocator.Er
         const e = &n.entries.items[i];
         const k = e.key orelse continue;
         if (std.mem.eql(u8, k.value, key)) {
-            const owned = try doc.dupeValue(v);
-            e.value.deinit(doc.gpa);
-            e.value = owned;
+            // Value cũ nằm trong arena, bỏ lại đó cho tới khi Document chết.
+            e.value = try doc.dupeValue(v);
             return;
         }
     }
-    const owned_key = try doc.gpa.dupe(u8, key);
-    errdefer doc.gpa.free(owned_key);
+    const owned_key = try doc.own(key);
     const owned = try doc.dupeValue(v);
-    errdefer owned.deinit(doc.gpa);
     try n.entries.append(doc.gpa, .{ .key = .{ .value = owned_key }, .value = owned });
 }
 
@@ -127,7 +129,7 @@ pub fn removeProp(doc: *Document, n: *Node, key: []const u8) bool {
 /// Thay leading trivia (comment đứng trước node). Truyền vào text gốc,
 /// ví dụ "// comment\n".
 pub fn setComment(doc: *Document, n: *Node, leading: []const u8) Allocator.Error!void {
-    n.comments.leading = try doc.ownTrivia(leading);
+    n.comments.leading = try doc.own(leading);
 }
 
 // ─────────────────────────────── Format ───────────────────────────────
@@ -160,8 +162,8 @@ pub fn formatAlloc(doc: *const Document, gpa: Allocator, options: FormatOptions)
 
 fn dupeValue(doc: *Document, v: Value) Allocator.Error!Value {
     return switch (v) {
-        .string => |s| .{ .string = .{ .value = try doc.gpa.dupe(u8, s.value), .style = s.style } },
-        .big => |b| .{ .big = .{ .text = try doc.gpa.dupe(u8, b.text), .kind = b.kind } },
+        .string => |s| .{ .string = .{ .value = try doc.own(s.value), .style = s.style } },
+        .big => |b| .{ .big = .{ .text = try doc.own(b.text), .kind = b.kind } },
         else => v,
     };
 }
@@ -202,8 +204,6 @@ pub const Node = struct {
 
     pub fn deinit(n: *Node, gpa: Allocator) void {
         if (n.comments.extra) |x| gpa.destroy(x);
-        if (n.type_annotation) |t| gpa.free(t.value);
-        gpa.free(n.name.value);
         for (n.entries.items) |*e| e.deinit(gpa);
         n.entries.deinit(gpa);
         if (n.children) |*b| b.deinit(gpa);
@@ -290,9 +290,6 @@ pub const Entry = struct {
 
     pub fn deinit(e: *Entry, gpa: Allocator) void {
         if (e.comments.extra) |x| gpa.destroy(x);
-        if (e.key) |k| gpa.free(k.value);
-        if (e.type_annotation) |t| gpa.free(t.value);
-        e.value.deinit(gpa);
         e.* = undefined;
     }
 };
@@ -333,14 +330,6 @@ pub const Value = union(enum) {
 
     pub fn fromBool(v: bool) Value {
         return .{ .boolean = v };
-    }
-
-    pub fn deinit(v: Value, gpa: Allocator) void {
-        switch (v) {
-            .string => |s| gpa.free(s.value),
-            .big => |b| gpa.free(b.text),
-            else => {},
-        }
     }
 
     pub fn asInt(v: Value, comptime T: type) error{ NotANumber, Overflow, NotAnInteger }!T {
@@ -420,7 +409,9 @@ fn bigToF64(text: []const u8) f64 {
 }
 
 pub const String = struct {
-    /// Đã decode và do Document sở hữu.
+    /// Đã decode. Borrowed từ Document giống `Trivia`: trỏ vào `source` khi
+    /// text nguyên văn (94-100% chuỗi của config thật), vào `arena` khi phải
+    /// decode escape. Đọc trực tiếp, không free.
     value: []const u8,
     style: Style = .auto,
 
@@ -457,7 +448,7 @@ pub const Float = struct {
 };
 
 pub const Big = struct {
-    /// Chuỗi số gốc (đã bỏ '_', giữ dấu + prefix), do Document sở hữu.
+    /// Chuỗi số gốc (đã bỏ '_', giữ dấu + prefix). Borrowed như `String.value`.
     text: []const u8,
     /// .int: số nguyên (radix bất kỳ) vượt range i128.
     /// .decimal: số thập phân vượt RANGE f64 (overflow thành ±inf hoặc
@@ -518,11 +509,11 @@ test "removeProp xóa hết key trùng và removeNode free đệ quy" {
     const n = try doc.appendNode(null, "n");
     // Chèn key trùng thủ công (mutation API không tạo được key trùng).
     try n.entries.append(doc.gpa, .{
-        .key = .{ .value = try doc.gpa.dupe(u8, "a") },
+        .key = .{ .value = try doc.own("a") },
         .value = .fromInt(1),
     });
     try n.entries.append(doc.gpa, .{
-        .key = .{ .value = try doc.gpa.dupe(u8, "a") },
+        .key = .{ .value = try doc.own("a") },
         .value = .fromInt(2),
     });
     try doc.appendArg(n, .fromStr("giữa"));

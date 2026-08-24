@@ -16,6 +16,9 @@ const marker = @import("marker.zig");
 const Parser = @This();
 
 gpa: Allocator,
+/// Chuỗi decode được (5-6% còn lại sau khi mượn source) sống ở arena của
+/// Document, không free lẻ — xem `Document.String.value`.
+arena: Allocator,
 source: [:0]const u8,
 tokens: TokenList.Slice,
 tok_i: TokenIndex,
@@ -98,8 +101,14 @@ fn parseVersionAttempt(
     var doc: Document = .init(gpa);
     errdefer doc.deinit();
     doc.source = try gpa.dupeZ(u8, source);
+    // `return doc` copy doc TRƯỚC khi defer chạy, nên state phải ghi lại tay ở
+    // đường thành công. errdefer đăng ký sau nên chạy trước `errdefer doc.deinit()`.
+    var arena_holder: std.heap.ArenaAllocator = undefined;
+    const arena = doc.arenaAllocator(&arena_holder);
+    errdefer doc.arena = arena_holder.state;
     var p: Parser = .{
         .gpa = gpa,
+        .arena = arena,
         .source = doc.source.?,
         .tokens = undefined,
         .tok_i = 0,
@@ -139,6 +148,7 @@ fn parseVersionAttempt(
             return p.fail("version marker conflicts with forced parser version", initial.start);
     }
     try p.parseNodes(&doc.nodes, &doc.comments, .top, initial);
+    doc.arena = arena_holder.state;
     return doc;
 }
 
@@ -612,7 +622,6 @@ fn parseTypeAnnotation(
         },
     }
     const s = try p.expectString("expected type annotation string");
-    errdefer p.gpa.free(s.value);
     const pend2: Pending = .{ .start = p.tokenStart(p.tok_i) };
     switch (p.version) {
         .v1 => {},
@@ -631,18 +640,24 @@ fn decodeStringToken(p: *Parser, tok_i: TokenIndex) ParseError!String {
     const text = p.source[p.tokenStart(tok_i)..p.tokenStart(tok_i + 1)];
     const tag = p.tokenTag(tok_i);
     switch (tag) {
+        // Identifier và raw string là subslice nguyên văn của source: mượn thẳng.
         .identifier => return .{
-            .value = try p.gpa.dupe(u8, text),
+            .value = text,
             .style = .identifier,
         },
         .raw_string => return .{
-            .value = try p.gpa.dupe(u8, switch (p.version) {
+            .value = switch (p.version) {
                 .v1 => string.decodeRawV1(text),
                 .v2 => string.decodeRaw(text),
-            }),
+            },
             .style = .{ .raw = hashStyle(text) },
         },
         .quoted_string, .multiline_string, .raw_multiline_string => {
+            // Quoted không chứa '\\' thì nội dung cũng nguyên văn. Multi-line
+            // luôn phải dedent nên không mượn được.
+            if (tag == .quoted_string and std.mem.indexOfScalar(u8, text, '\\') == null)
+                return .{ .value = text[1 .. text.len - 1], .style = .quoted };
+
             const kind: string.Kind = switch (tag) {
                 .quoted_string => .quoted,
                 .multiline_string => .multiline,
@@ -668,7 +683,7 @@ fn decodeStringToken(p: *Parser, tok_i: TokenIndex) ParseError!String {
                 .raw_multiline_string => .{ .multiline_raw = hashStyle(text) },
                 else => unreachable,
             };
-            return .{ .value = try aw.toOwnedSlice(), .style = style };
+            return .{ .value = try p.arena.dupe(u8, aw.written()), .style = style };
         },
         else => unreachable, // caller đã check tag từ trước
     }
@@ -702,7 +717,7 @@ fn parseValueToken(p: *Parser) ParseError!Value {
             return .{ .string = s };
         },
         .number => {
-            const value = try number.decode(p.gpa, p.source[p.tokenStart(p.tok_i)..p.tokenStart(p.tok_i + 1)]);
+            const value = try number.decode(p.arena, p.source[p.tokenStart(p.tok_i)..p.tokenStart(p.tok_i + 1)]);
             p.advance();
             return value;
         },
