@@ -698,11 +698,11 @@ fn decodeStringToken(p: *Parser, tok_i: TokenIndex) ParseError!String {
 }
 
 /// Số dấu hash của raw string là style hint để emitter giữ nguyên delimiter gốc.
-fn hashStyle(text: []const u8) usize {
+fn hashStyle(text: []const u8) u32 {
     var n: usize = 0;
     if (text[0] == 'r') n = 1;
     while (text[n] == '#') n += 1;
-    return n - @intFromBool(text[0] == 'r');
+    return @intCast(n - @intFromBool(text[0] == 'r'));
 }
 
 /// `value := type? node-space* (string | number | keyword)` (phần sau type anon).

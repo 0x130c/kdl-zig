@@ -425,16 +425,21 @@ pub const String = struct {
         identifier,
         /// "foo".
         quoted,
-        /// #"foo"# (số dấu hash; tự tăng nếu nội dung xung đột).
-        raw: usize,
+        /// #"foo"# (số dấu hash; tự tăng nếu nội dung xung đột). u32 là đủ:
+        /// `Parser.ByteOffset` đã chặn document ở 4 GB nên không thể có
+        /// chuỗi '#' dài hơn thế.
+        raw: u32,
         /// """...""" (re-indent theo depth hiện tại).
         multiline,
-        multiline_raw: usize,
+        multiline_raw: u32,
     };
 };
 
 pub const Integer = struct {
-    value: i128,
+    /// align(8) thay vì 16 mặc định của i128: align tự nhiên đẩy cả `Value`
+    /// lên 32B payload + 16B đệm, mà số nguyên là variant hiếm nhất. Trên
+    /// x86-64 load i128 ở align 8 chỉ là hai load 8B, không phạt gì.
+    value: i128 align(8),
     radix: Radix = .decimal,
 
     pub const Radix = enum { decimal, hex, octal, binary };
